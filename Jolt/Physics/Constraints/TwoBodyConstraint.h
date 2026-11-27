@@ -35,7 +35,7 @@ public:
 	virtual EConstraintType		GetType() const override				{ return EConstraintType::TwoBodyConstraint; }
 
 	/// Solver interface
-	virtual bool				IsActive() const override				{ return Constraint::IsActive() && (mBody1->IsActive() || mBody2->IsActive()) && (mBody2->IsDynamic() || mBody1->IsDynamic()); }
+	virtual bool				IsActive() const override				{ return Constraint::IsActive() && (mBody1->IsActive() || mBody2->IsActive()) && (mBody2->IsDynamic() || mBody1->IsDynamic()) && !mBody1->IsSuspended() && !mBody2->IsSuspended(); }
 #ifdef JPH_DEBUG_RENDERER
 	virtual void				DrawConstraintReferenceFrame(DebugRenderer *inRenderer) const override;
 #endif // JPH_DEBUG_RENDERER

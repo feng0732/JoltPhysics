@@ -137,6 +137,40 @@ public:
 	void						RemoveBodies(BodyID *ioBodies, int inNumber);
 	///@}
 
+	///@name Batch suspend / resume interface
+	///
+	/// Suspending temporarily takes a set of bodies out of the collision world while keeping their body ID, user data, transform and motion state
+	/// (linear / angular velocity, accumulated forces and torques). A suspended body does not take part in collision detection, spatial queries,
+	/// contact events or the simulation, but it keeps its slot in the body manager so that it can be resumed with the same identity.
+	/// Calling SuspendBodies / ResumeBodies with the same set of bodies is equivalent to removing / re-adding the bodies, but the identity and
+	/// motion state survive. Unlike RemoveBody, the velocities of the bodies are preserved.
+	///
+	/// Both functions are all-or-nothing: if any of the supplied body IDs is not valid or if a body is in the wrong state (already suspended for
+	/// SuspendBodies, or not suspended / not added for ResumeBodies), no body is modified and false is returned.
+	/// Bodies that are not in the broad phase (e.g. created with CreateBodyWithoutID and never added) cannot be suspended.
+	///
+	/// Contacts involving a suspended body are removed from the contact cache, so contact listeners receive OnContactRemoved for them. When a body
+	/// is resumed, contacts are recreated from the current state of the world (the old contacts are not reused).
+	///@{
+
+	/// Temporarily remove inNumber bodies in ioBodies from the physics system, preserving their identity and motion state.
+	/// @param ioBodies The body IDs to suspend. This array is not reordered.
+	/// @param inNumber The number of body IDs in ioBodies.
+	/// @return True on success, false if the batch was not applied (in which case no body was modified).
+	bool						SuspendBodies(const BodyID *ioBodies, int inNumber);
+
+	/// Restore inNumber bodies previously suspended through SuspendBodies to the physics system.
+	/// The bodies keep their ID and motion state. Their activation state is restored: bodies that were active when they were suspended are
+	/// activated again, bodies that were asleep stay asleep.
+	/// @param ioBodies The body IDs to resume. This array is not reordered.
+	/// @param inNumber The number of body IDs in ioBodies.
+	/// @return True on success, false if the batch was not applied (in which case no body was modified).
+	bool						ResumeBodies(const BodyID *ioBodies, int inNumber);
+
+	/// Check if a body has been suspended through SuspendBodies and has not been resumed yet.
+	bool						IsBodySuspended(const BodyID &inBodyID) const;
+	///@}
+
 	///@name Activate / deactivate a body. Note that you need to add a body to the physics system before you can activate it.
 	///@{
 	void						ActivateBody(const BodyID &inBodyID);
@@ -315,6 +349,9 @@ public:
 private:
 	/// Helper function to activate a single body
 	JPH_INLINE void				ActivateBodyInternal(Body &ioBody) const;
+
+	/// Check that a list of body IDs does not contain duplicates
+	static bool					sAreBodyIDsUnique(const BodyID *inBodyIDs, int inNumber);
 
 	BodyLockInterface *			mBodyLockInterface = nullptr;
 	BodyManager *				mBodyManager = nullptr;

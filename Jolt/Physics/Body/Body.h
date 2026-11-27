@@ -261,6 +261,10 @@ public:
 	/// Check if this body has been added to the physics system
 	inline bool				IsInBroadPhase() const											{ return (mFlags.load(memory_order_relaxed) & uint8(EFlags::IsInBroadPhase)) != 0; }
 
+	/// Check if this body has been temporarily removed from the physics system through BodyInterface::SuspendBodies.
+	/// A suspended body keeps its ID, transform, velocities and user data, but does not participate in simulation, collision queries or contact events until it is restored.
+	inline bool				IsSuspended() const												{ return (mFlags.load(memory_order_relaxed) & uint8(EFlags::IsSuspended)) != 0; }
+
 	/// Check if this body has been changed in such a way that the collision cache should be considered invalid for any body interacting with this body
 	inline bool				IsCollisionCacheInvalid() const									{ return (mFlags.load(memory_order_relaxed) & uint8(EFlags::InvalidateContactCache)) != 0; }
 
@@ -309,7 +313,8 @@ public:
 	/// Validates that a body that is sleeping has zero velocity.
 	inline void				ValidateMotion() const
 	{
-		if (!IsStatic() && !IsActive())
+		// A suspended body is not simulated and deliberately keeps the velocity it had when it was suspended
+		if (!IsStatic() && !IsActive() && !IsSuspended())
 		{
 			// If this fails then you have set a velocity on a body without waking it up.
 			// Use BodyInterface::SetLinearVelocity or BodyInterface::SetAngularVelocity to set the velocity and wake up the body at the same time.
@@ -374,6 +379,13 @@ public:
 	/// Flag if body is in the broadphase (should only be called by the BroadPhase)
 	inline void				SetInBroadPhaseInternal(bool inInBroadPhase)					{ if (inInBroadPhase) mFlags.fetch_or(uint8(EFlags::IsInBroadPhase), memory_order_relaxed); else mFlags.fetch_and(uint8(~uint8(EFlags::IsInBroadPhase)), memory_order_relaxed); }
 
+	/// Flag if body is temporarily suspended (should only be called by the BodyInterface)
+	inline void				SetSuspendedInternal(bool inSuspended)							{ if (inSuspended) mFlags.fetch_or(uint8(EFlags::IsSuspended), memory_order_relaxed); else mFlags.fetch_and(uint8(~uint8(EFlags::IsSuspended)), memory_order_relaxed); }
+
+	/// Get / set if the body was active when it was suspended, used to restore the activation state when resuming (should only be called by the BodyInterface)
+	inline bool				GetWasActiveWhenSuspended() const								{ return mMotionProperties != nullptr && mMotionProperties->mWasActiveWhenSuspended; }
+	inline void				SetWasActiveWhenSuspended(bool inWasActive)						{ if (mMotionProperties != nullptr) mMotionProperties->mWasActiveWhenSuspended = inWasActive; }
+
 	/// Invalidate the contact cache (should only be called by the BodyManager), will be reset the next simulation step. Returns true if the contact cache was still valid.
 	inline bool				InvalidateContactCacheInternal()								{ return (mFlags.fetch_or(uint8(EFlags::InvalidateContactCache), memory_order_relaxed) & uint8(EFlags::InvalidateContactCache)) == 0; }
 
@@ -434,6 +446,7 @@ private:
 		UseManifoldReduction			= 1 << 4,											///< Set this bit to indicate that this body can use manifold reduction (if PhysicsSettings::mUseManifoldReduction is true)
 		ApplyGyroscopicForce			= 1 << 5,											///< Set this bit to indicate that the gyroscopic force should be applied to this body (aka Dzhanibekov effect, see https://en.wikipedia.org/wiki/Tennis_racket_theorem)
 		EnhancedInternalEdgeRemoval		= 1 << 6,											///< Set this bit to indicate that enhanced internal edge removal should be used for this body (see BodyCreationSettings::mEnhancedInternalEdgeRemoval)
+		IsSuspended						= 1 << 7,											///< Set this bit to indicate that the body has been temporarily removed from the physics system through BodyInterface::SuspendBodies
 	};
 
 	// 16 byte aligned

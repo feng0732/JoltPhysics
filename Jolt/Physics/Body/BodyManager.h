@@ -110,6 +110,10 @@ public:
 	/// This function should only be called when an exclusive lock for the bodies are held.
 	void							DeactivateBodies(const BodyID *inBodyIDs, int inNumber);
 
+	/// Deactivate a list of bodies, but leave their linear and angular velocities untouched (used when suspending bodies).
+	/// This function should only be called when an exclusive lock for the bodies are held.
+	void							DeactivateBodiesKeepVelocity(const BodyID *inBodyIDs, int inNumber);
+
 	/// Update the motion quality for a body
 	void							SetMotionQuality(Body &ioBody, EMotionQuality inMotionQuality);
 
@@ -327,6 +331,9 @@ private:
 
 	/// Helper function to remove a body from the manager
 	JPH_INLINE Body *				RemoveBodyInternal(const BodyID &inBodyID);
+
+	/// Shared implementation of DeactivateBodies / DeactivateBodiesKeepVelocity
+	void							DeactivateBodiesInternal(const BodyID *inBodyIDs, int inNumber, bool inKeepVelocity);
 
 	/// Helper function to delete a body (which could actually be a BodyWithMotionProperties)
 	inline static void				sDeleteBody(Body *inBody);

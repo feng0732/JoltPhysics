@@ -512,7 +512,8 @@ void BodyManager::ActivateBodies(const BodyID *inBodyIDs, int inNumber)
 			JPH_ASSERT(body.GetID() == body_id);
 			JPH_ASSERT(body.IsInBroadPhase(), "Use BodyInterface::AddBody to add the body first!");
 
-			if (!body.IsStatic())
+			// A suspended body does not participate in the simulation, so it should not be possible to activate it until it has been resumed
+			if (!body.IsStatic() && !body.IsSuspended())
 			{
 				// Reset sleeping timer so that we don't immediately go to sleep again
 				body.ResetSleepTimer();
@@ -531,6 +532,16 @@ void BodyManager::ActivateBodies(const BodyID *inBodyIDs, int inNumber)
 }
 
 void BodyManager::DeactivateBodies(const BodyID *inBodyIDs, int inNumber)
+{
+	DeactivateBodiesInternal(inBodyIDs, inNumber, false);
+}
+
+void BodyManager::DeactivateBodiesKeepVelocity(const BodyID *inBodyIDs, int inNumber)
+{
+	DeactivateBodiesInternal(inBodyIDs, inNumber, true);
+}
+
+void BodyManager::DeactivateBodiesInternal(const BodyID *inBodyIDs, int inNumber, bool inKeepVelocity)
 {
 	// Don't take lock if no bodies are to be deactivated
 	if (inNumber <= 0)
@@ -562,9 +573,12 @@ void BodyManager::DeactivateBodies(const BodyID *inBodyIDs, int inNumber)
 				body.mMotionProperties->mSimulationStats.Reset();
 			#endif
 
-				// Reset velocity
-				body.mMotionProperties->mLinearVelocity = Vec3::sZero();
-				body.mMotionProperties->mAngularVelocity = Vec3::sZero();
+				// Reset velocity, unless the caller wants to preserve the motion state of the body (e.g. when suspending it)
+				if (!inKeepVelocity)
+				{
+					body.mMotionProperties->mLinearVelocity = Vec3::sZero();
+					body.mMotionProperties->mAngularVelocity = Vec3::sZero();
+				}
 
 				// Call activation listener
 				if (mActivationListener != nullptr)

@@ -4,6 +4,10 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 
 ## Unreleased changes
 
+### New functionality
+
+* Added `BodyInterface::SuspendBodies` / `BodyInterface::ResumeBodies` (`BodyInterface::IsBodySuspended` / `Body::IsSuspended`) to temporarily take a batch of rigid bodies out of the collision world and put them back later. Unlike `BodyInterface::RemoveBodies` / `BodyInterface::AddBodiesFinalize`, a suspended body keeps its `BodyID`, user data, transform and linear / angular velocity (including any accumulated forces and torques), so it can be restored with the same identity and motion state. Suspended bodies do not participate in spatial queries, contact callbacks or the simulation. Both functions are all-or-nothing (a failure leaves the participation state of the whole batch unchanged), and contacts for a resumed body are rebuilt from the current state of the world. See [Architecture](@ref creating-bodies).
+
 ### Bug fixes
 
 * Floating point exceptions are now disabled while executing compute shaders on the CPU. GPUs don't raise FP exceptions and MSVC can vectorize the emulated shader code using SIMD lanes with uninitialized data, causing spurious FP exceptions (e.g. an overflow in `HairGridNormalize`).

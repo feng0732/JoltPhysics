@@ -28,6 +28,11 @@ void TwoBodyConstraint::BuildIslands(uint32 inConstraintIndex, IslandBuilder &io
 	mBody2->ValidateMotion();
 #endif
 
+	// A suspended body is not part of the simulation, so the constraint must not link it into an island and must not
+	// wake it up. IsActive() filters this constraint out already; this guard keeps the invariant local as well.
+	if (mBody1->IsSuspended() || mBody2->IsSuspended())
+		return;
+
 	bool body1_dynamic = mBody1->IsDynamic();
 	bool body2_dynamic = mBody2->IsDynamic();
 

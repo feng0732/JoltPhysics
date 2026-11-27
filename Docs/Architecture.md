@@ -43,6 +43,13 @@ Always use the batch adding functions when possible! Adding many bodies, one at 
 
 You can call AddBody, RemoveBody, AddBody, RemoveBody to temporarily remove and later reinsert a body into the simulation.
 
+If you want to temporarily take a whole batch of bodies out of the simulation and put them back later without losing their identity or motion state, use BodyInterface::SuspendBodies and BodyInterface::ResumeBodies:
+
+- BodyInterface::SuspendBodies - Temporarily remove all bodies in a batch from the PhysicsSystem. The bodies keep their BodyID, user data, transform and linear / angular velocity, but they no longer participate in the simulation, collision queries or contact events. A suspended body can be identified with Body::IsSuspended / BodyInterface::IsBodySuspended.
+- BodyInterface::ResumeBodies - Put a batch of suspended bodies back into the PhysicsSystem. The bodies keep their BodyID and motion state and get their activation state back (a body that was awake when it was suspended is awake again). Contacts are rebuilt from the current state of the world, so they do not depend on what the world looked like before the suspension.
+
+Both functions are all-or-nothing: if any body ID in the batch is invalid or a body is in the wrong state, no body is modified and the function returns false. They are implemented on top of the same CPU broad phase / body manager path as AddBodiesPrepare / AddBodiesFinalize / RemoveBodies, so the existing add / remove functions keep working as before. Since a body is not destroyed, its BodyID remains valid (and cannot be reused by a new body) while it is suspended.
+
 ## Mass Properties {#mass-properties}
 
 By default, the mass and inertia of a body are automatically calculated from its shape and density. This behavior is controlled by [BodyCreationSettings::mOverrideMassProperties](@ref BodyCreationSettings::mOverrideMassProperties) (see [EOverrideMassProperties](@ref EOverrideMassProperties)):

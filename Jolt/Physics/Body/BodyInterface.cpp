@@ -14,8 +14,31 @@
 #include <Jolt/Physics/Body/BodyLockMulti.h>
 #include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
+#include <Jolt/Core/QuickSort.h>
 
 JPH_NAMESPACE_BEGIN
+
+bool BodyInterface::sAreBodyIDsUnique(const BodyID *inBodyIDs, int inNumber)
+{
+	// For small batches a quadratic check is cheaper than allocating and sorting a temporary array
+	if (inNumber <= 8)
+	{
+		for (int i = 0; i < inNumber; ++i)
+			for (int j = i + 1; j < inNumber; ++j)
+				if (inBodyIDs[i] == inBodyIDs[j])
+					return false;
+	}
+	else
+	{
+		BodyIDVector sorted(inBodyIDs, inBodyIDs + inNumber);
+		QuickSort(sorted.begin(), sorted.end());
+		for (size_t i = 1; i < sorted.size(); ++i)
+			if (sorted[i - 1] == sorted[i])
+				return false;
+	}
+
+	return true;
+}
 
 void BodyInterface::ActivateBodyInternal(Body &ioBody) const
 {
@@ -210,6 +233,130 @@ void BodyInterface::RemoveBodies(BodyID *ioBodies, int inNumber)
 	mBroadPhase->RemoveBodies(ioBodies, inNumber);
 }
 
+bool BodyInterface::IsBodySuspended(const BodyID &inBodyID) const
+{
+	BodyLockRead lock(*mBodyLockInterface, inBodyID);
+	return lock.Succeeded() && lock.GetBody().IsSuspended();
+}
+
+bool BodyInterface::SuspendBodies(const BodyID *ioBodies, int inNumber)
+{
+	if (inNumber <= 0)
+		return true;
+
+	// Lock all involved bodies for the duration of the operation
+	BodyLockMultiWrite lock(*mBodyLockInterface, ioBodies, inNumber);
+
+	// Resolve the bodies, a body that no longer exists resolves to nullptr
+	BodyVector bodies;
+	bodies.reserve(inNumber);
+	for (int i = 0; i < inNumber; ++i)
+	{
+		Body *body = lock.GetBody(i);
+		if (body == nullptr)
+			return false;
+		bodies.push_back(body);
+	}
+
+	// Reject duplicate body IDs, the same body may only be suspended once at a time
+	if (!sAreBodyIDsUnique(ioBodies, inNumber))
+		return false;
+
+	// Validate the whole batch before modifying anything so that a failure leaves all bodies untouched
+	for (const Body *body : bodies)
+		if (!body->IsInBroadPhase()		// Body must currently participate in the collision world
+			|| body->IsSuspended())		// Body must not be suspended already
+			return false;
+
+	// Copy the body IDs since the broadphase functions are allowed to reorder them
+	BodyIDVector body_ids(ioBodies, ioBodies + inNumber);
+
+	// Invalidate the contact cache for the whole batch. The bodies are only removed from the broad phase, so they keep
+	// their slot in the body manager and the flag survives until the next PhysicsSystem::Update clears it (bodies that are
+	// no longer in the broad phase are still found by the invalidation bookkeeping). This ensures that if the bodies are
+	// resumed before that update runs, contacts are recreated from the current state of the world instead of being reused
+	// from the cache that was built before they were suspended.
+	for (Body *body : bodies)
+		mBodyManager->InvalidateContactCacheForBody(*body);
+
+	// Mark all bodies as suspended and remember which bodies were active (to restore it on resume). This has to happen
+	// before deactivating the bodies.
+	for (Body *body : bodies)
+	{
+		body->SetSuspendedInternal(true);
+		body->SetWasActiveWhenSuspended(body->IsActive());
+	}
+
+	// Deactivate the bodies but keep their velocities
+	mBodyManager->DeactivateBodiesKeepVelocity(body_ids.data(), (int)body_ids.size());
+
+	// Remove from broadphase. Note that this makes the bodies disappear from spatial queries and contact generation.
+	mBroadPhase->RemoveBodies(body_ids.data(), (int)body_ids.size());
+
+	return true;
+}
+
+bool BodyInterface::ResumeBodies(const BodyID *ioBodies, int inNumber)
+{
+	if (inNumber <= 0)
+		return true;
+
+	// Lock all involved bodies for the duration of the operation
+	BodyLockMultiWrite lock(*mBodyLockInterface, ioBodies, inNumber);
+
+	// Resolve the bodies, a body that no longer exists resolves to nullptr
+	BodyVector bodies;
+	bodies.reserve(inNumber);
+	for (int i = 0; i < inNumber; ++i)
+	{
+		Body *body = lock.GetBody(i);
+		if (body == nullptr)
+			return false;
+		bodies.push_back(body);
+	}
+
+	// Reject duplicate body IDs
+	if (!sAreBodyIDsUnique(ioBodies, inNumber))
+		return false;
+
+	// Validate the whole batch before modifying anything so that a failure leaves all bodies untouched
+	for (const Body *body : bodies)
+		if (body->IsInBroadPhase()		// Body must not already be in the collision world
+			|| !body->IsSuspended())	// Body must have been suspended
+			return false;
+
+	// Copy the body IDs since the broadphase functions are allowed to reorder them
+	BodyIDVector body_ids(ioBodies, ioBodies + inNumber);
+
+	// Clear the suspended flag before adding the bodies back, no other thread can activate them while it is set
+	for (Body *body : bodies)
+		body->SetSuspendedInternal(false);
+
+	// Add the bodies back to the broadphase, this is where the reuse of the same body ID becomes visible to spatial queries again
+	BroadPhase::AddState add_state = mBroadPhase->AddBodiesPrepare(body_ids.data(), (int)body_ids.size());
+	mBroadPhase->AddBodiesFinalize(body_ids.data(), (int)body_ids.size(), add_state);
+
+	// Restore the activation state of the bodies
+	BodyIDVector bodies_to_activate;
+	for (Body *body : bodies)
+	{
+		// A body that was awake before it was suspended must be awake again. A body that has been given a velocity while it was
+		// suspended must also wake up, otherwise we'd end up with a sleeping body that has a non-zero velocity.
+		bool was_active = body->GetWasActiveWhenSuspended();
+		body->SetWasActiveWhenSuspended(false);
+
+		bool has_velocity = !body->IsStatic()
+			&& (!body->GetLinearVelocity().IsNearZero() || !body->GetAngularVelocity().IsNearZero());
+
+		if (was_active || has_velocity)
+			bodies_to_activate.push_back(body->GetID());
+	}
+	if (!bodies_to_activate.empty())
+		mBodyManager->ActivateBodies(bodies_to_activate.data(), (int)bodies_to_activate.size());
+
+	return true;
+}
+
 void BodyInterface::ActivateBody(const BodyID &inBodyID)
 {
 	BodyLockWrite lock(*mBodyLockInterface, inBodyID);
@@ -224,6 +371,8 @@ void BodyInterface::ActivateBodies(const BodyID *inBodyIDs, int inNumber)
 {
 	BodyLockMultiWrite lock(*mBodyLockInterface, inBodyIDs, inNumber);
 
+	// Suspended bodies are not part of the simulation, activating them would violate the contract that a suspended body
+	// does not participate. Note that BodyManager::ActivateBodies filters them out as well.
 	mBodyManager->ActivateBodies(inBodyIDs, inNumber);
 }
 
